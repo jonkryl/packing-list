@@ -50,7 +50,7 @@ public final class TabletJourneyTest {
         device().setOrientationNatural();
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             try {
-                acceptContextualIfNeeded();
+                view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
                 awaitWidth(scenario, true);
                 assertLayout(scenario, true);
                 openFromNavigation("Tablet work");

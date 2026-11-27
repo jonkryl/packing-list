@@ -15,8 +15,8 @@ android {
         applicationId = "com.jonkryl.packinglist"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").orElse("3").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("1.0.2").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("4").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("1.0.3").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://jonkryl.github.io/packing-list/privacy/\"")
     }
@@ -71,6 +71,7 @@ tasks.configureEach {
 }
 
 dependencies {
+    implementation("com.google.android.play:review:2.0.2")
     constraints {
         implementation("androidx.fragment:fragment:1.2.5") {
             because("Keep transitive ad SDK dependencies above the Fragment 1.1.0 version deprecated by Google Play.")

@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.*;
 import com.jonkryl.packinglist.ads.BannerController;
@@ -25,6 +26,9 @@ import java.util.*;
 /** All product state is persisted by the repository before a new UI state is shown. */
 public final class MainActivity extends ComponentActivity {
     private static final int INK=0xff193a38, TEAL=0xff176b5a, MUTED=0xff526b67, PAPER=0xfff4f6f1;
+    private static final String FIRST_PACKING_DAY = "first_packing_day";
+    private static final String PACKED_ON_LATER_DAY = "packed_on_later_day";
+    private static final String BANNER_UNLOCKED = "home_banner_unlocked";
     private PackingRepository repository;
     private PackingState packingState;
     private long tripId=-1;
@@ -48,6 +52,9 @@ public final class MainActivity extends ComponentActivity {
     private TextView title;
     private Button action, back;
     private BannerController banner;
+    private PlayReviewPrompt reviewPrompt;
+    private SharedPreferences packingProgress;
+    private boolean suppressBannerOnHomeVisit;
     private PackingRepository.UndoToken undo;
     private boolean english;
     private OnBackPressedCallback tripBack;
@@ -67,6 +74,9 @@ public final class MainActivity extends ComponentActivity {
         english=!getResources().getConfiguration().getLocales().get(0).getLanguage().equals("ru");
         packingState=new ViewModelProvider(this,new PackingState.Factory(getApplication())).get(PackingState.class);
         repository=packingState.repository;
+        packingProgress=getSharedPreferences("packing_progress", MODE_PRIVATE);
+        reviewPrompt=new PlayReviewPrompt(this);
+        suppressBannerOnHomeVisit=state!=null && state.getBoolean("suppress_home_banner");
         if(state!=null){ tripId=state.getLong("trip",-1); remaining=state.getBoolean("remaining"); grouping=Grouping.valueOf(state.getString("group","NONE")); query=state.getString("query",""); restoredRow=state.getLong("anchor_id",Long.MIN_VALUE);restoredOffset=state.getInt("anchor_offset");restoredEditor=state.getBundle("editor"); }
         else tripId=getPreferences(0).getLong("trip",-1);
         tripBack=new OnBackPressedCallback(tripId>=0){
@@ -102,7 +112,7 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onStart(){super.onStart();if(banner!=null)banner.onStart();}
     @Override protected void onStop(){if(banner!=null)banner.onStop();super.onStop();}
     @Override protected void onDestroy(){if(editor!=null)editor.dismiss();if(banner!=null)banner.destroy();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putLong("trip",tripId);b.putBoolean("remaining",remaining);b.putString("group",grouping.name());b.putString("query",query);LinearLayoutManager lm=(LinearLayoutManager)list.getLayoutManager();int first=lm.findFirstVisibleItemPosition();if(first>=0&&first<adapter.data.size()){View anchor=lm.findViewByPosition(first);b.putLong("anchor_id",adapter.data.get(first).id);b.putInt("anchor_offset",anchor==null?0:anchor.getTop()-list.getPaddingTop());}if(editor!=null&&editor.isShowing()&&editorKind!=null){Bundle draft=new Bundle();draft.putString("kind",editorKind);draft.putLong("id",editorId);draft.putBundle("window",editor.onSaveInstanceState());b.putBundle("editor",draft);}}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putBoolean("suppress_home_banner",suppressBannerOnHomeVisit);b.putLong("trip",tripId);b.putBoolean("remaining",remaining);b.putString("group",grouping.name());b.putString("query",query);LinearLayoutManager lm=(LinearLayoutManager)list.getLayoutManager();int first=lm.findFirstVisibleItemPosition();if(first>=0&&first<adapter.data.size()){View anchor=lm.findViewByPosition(first);b.putLong("anchor_id",adapter.data.get(first).id);b.putInt("anchor_offset",anchor==null?0:anchor.getTop()-list.getPaddingTop());}if(editor!=null&&editor.isShowing()&&editorKind!=null){Bundle draft=new Bundle();draft.putString("kind",editorKind);draft.putLong("id",editorId);draft.putBundle("window",editor.onSaveInstanceState());b.putBundle("editor",draft);}}
     private String t(String ru,String en){return english?en:ru;}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
@@ -116,7 +126,39 @@ public final class MainActivity extends ComponentActivity {
         @Override protected void onMeasure(int widthSpec,int heightSpec){int available=MeasureSpec.getSize(widthSpec);boolean wide=available>=dp(840);if(wide!=expanded){expanded=wide;if(tripPane!=null)tripPane.setVisibility(wide?View.VISIBLE:View.GONE);}super.onMeasure(MeasureSpec.makeMeasureSpec(Math.min(available,dp(wide?1200:720)),MeasureSpec.EXACTLY),heightSpec);}
     }
     private void resetTripFilters(){remaining=false;grouping=Grouping.NONE;query="";}
-    private void goHome(){tripId=-1;resetTripFilters();refresh(false);}
+    private void goHome() {
+        Trip previousTrip = repository.getTrip(tripId);
+        tripId = -1;
+        resetTripFilters();
+        if (packingProgress.contains(FIRST_PACKING_DAY)
+                || repository.listTrips().stream().anyMatch(trip -> trip.packedCount() > 0)) {
+            packingProgress.edit().putBoolean(BANNER_UNLOCKED, true).apply();
+        }
+        suppressBannerOnHomeVisit = previousTrip != null && meaningfulProgress(previousTrip)
+                && packingProgress.getBoolean(PACKED_ON_LATER_DAY, false)
+                && reviewPrompt.maybeLaunch(() -> tripId < 0 && editor == null
+                        && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED));
+        refresh(false);
+    }
+
+    private static boolean meaningfulProgress(Trip trip) {
+        int packed = trip.packedCount();
+        return packed >= 3 || (packed > 0 && packed == trip.itemCount());
+    }
+
+    private void changePackedMark(Item item, boolean packed) {
+        offerUndo(repository.setPacked(tripId, item.id, packed));
+        if (packed && !item.packed) {
+            long today = LocalDate.now().toEpochDay();
+            if (!packingProgress.contains(FIRST_PACKING_DAY)) {
+                packingProgress.edit().putLong(FIRST_PACKING_DAY, today).apply();
+            } else if (today > packingProgress.getLong(FIRST_PACKING_DAY, today)
+                    && !packingProgress.getBoolean(PACKED_ON_LATER_DAY, false)) {
+                packingProgress.edit().putBoolean(PACKED_ON_LATER_DAY, true).apply();
+            }
+        }
+        refresh(true);
+    }
     private void openTrip(long id){tripId=id;resetTripFilters();refresh(false);}
     private void refresh(boolean keepScroll){
         LinearLayoutManager layout=(LinearLayoutManager)list.getLayoutManager();
@@ -128,7 +170,11 @@ public final class MainActivity extends ComponentActivity {
         title.setText(t("Собрано","Packed")); back.setVisibility(tripId>=0?View.VISIBLE:View.GONE);
         action.setText(tripId<0?t("＋ Новая поездка","＋ New trip"):t("＋ Добавить вещь","＋ Add item"));
         adapter.data.clear();
-        if(tripId<0){adapter.data.add(new Entry(-1,"intro",null));for(Trip v:repository.listTrips())adapter.data.add(new Entry(v.id,"trip",v));if(repository.listTrips().isEmpty())adapter.data.add(new Entry(-2,"empty",t("Начните с поездки. Шаблон можно полностью изменить.","Start with a trip. Every template is fully editable.")));}
+        if (tripId < 0) {
+            adapter.data.add(new Entry(-1,"intro",null));
+            for (Trip existing : repository.listTrips()) adapter.data.add(new Entry(existing.id,"trip",existing));
+            if (repository.listTrips().isEmpty()) adapter.data.add(new Entry(-2,"starter_templates",null));
+        }
         else {adapter.data.add(new Entry(-1,"hero",trip));adapter.data.add(new Entry(-2,"filters",trip));
             for(ItemGroup g:PackingLogic.groups(trip,remaining,grouping,english,query)){if(grouping!=Grouping.NONE)adapter.data.add(new Entry(-100000-(g.ownerId==null?0:g.ownerId),"group",g.label));for(Item i:g.items)adapter.data.add(new Entry(i.id,"item",i));}
             if(PackingLogic.visibleItems(trip,remaining,grouping,query).isEmpty())adapter.data.add(new Entry(-3,"empty",emptyMessage(trip)));
@@ -137,6 +183,8 @@ public final class MainActivity extends ComponentActivity {
         navigationAdapter.notifyDataSetChanged();
         int target=-1;if(oldFirst>=0){for(int j=oldFirst;j<oldIds.size()&&target<0;j++)target=rowIndex(oldIds.get(j));for(int j=oldFirst-1;j>=0&&target<0;j--)target=rowIndex(oldIds.get(j));}
         if(target>=0)layout.scrollToPositionWithOffset(target,offset);else list.scrollToPosition(0);
+        banner.setPlacementEnabled(tripId < 0 && !repository.listTrips().isEmpty()
+                && !suppressBannerOnHomeVisit && packingProgress.getBoolean(BANNER_UNLOCKED, false));
     }
     private int rowIndex(long id){for(int i=0;i<adapter.data.size();i++)if(adapter.data.get(i).id==id)return i;return -1;}
     private void safe(Runnable operation){try{operation.run();}catch(RuntimeException e){refresh(true);new AlertDialog.Builder(this).setTitle(t("Изменение не сохранено","Change was not saved")).setMessage(e instanceof IllegalArgumentException?e.getMessage():t("Не удалось сохранить данные. Освободите место и повторите. Предыдущие данные сохранены.","Could not save. Free some storage and try again. Previous data is preserved.")).setPositiveButton("OK",null).show();}}
@@ -164,9 +212,47 @@ public final class MainActivity extends ComponentActivity {
     private AlertDialog dialog(String heading,LinearLayout box){ScrollView scroll=new ScrollView(this);scroll.setId(R.id.editor_scroll);scroll.addView(box);return new FormDialog(heading,scroll);}
     private void trackEditor(AlertDialog dialog,String kind,long id){editor=dialog;editorKind=kind;editorId=id;dialog.setOnDismissListener(ignored->{if(editor==dialog){editor=null;editorKind=null;}});}
     private void restoreEditor(){Bundle draft=restoredEditor;restoredEditor=null;if(draft==null)return;String kind=draft.getString("kind","");long id=draft.getLong("id",-1);Trip trip=repository.getTrip(tripId);if(kind.equals("trip")){Trip selected=id<0?null:repository.getTrip(id);if(id>=0&&selected==null)return;tripEditor(selected);}else if(kind.equals("search")&&trip!=null)searchItems();else if(kind.equals("item")&&trip!=null){Item selected=null;if(id>=0){for(Item value:trip.items)if(value.id==id)selected=value;if(selected==null)return;}itemEditor(selected);}else if(kind.equals("copy")&&repository.getTrip(id)!=null)copyDialog(repository.getTrip(id));else return;Bundle state=draft.getBundle("window");if(editor!=null&&state!=null)editor.onRestoreInstanceState(state);}
-    private void tripEditor(Trip trip){LinearLayout b=form();EditText name=field(b,t("Название поездки","Trip name"),trip==null?"":trip.title,R.id.trip_name,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+    private String templateName(Template template) {
+        switch (template) {
+            case WEEKEND: return t("Выходные", "Weekend");
+            case BUSINESS: return t("Рабочая поездка", "Business trip");
+            case WITH_KIDS: return t("С детьми", "With kids");
+            default: return t("Пустой список", "Empty list");
+        }
+    }
+
+    private void showStarterTemplates(LinearLayout box) {
+        box.addView(text(t("Начните с шаблона", "Start from a template"), 19, true));
+        for (Template template : Template.values()) {
+            if (template == Template.EMPTY) continue;
+            Button entry = button(templateName(template), view -> tripEditor(null, template));
+            entry.setBackground(round(Color.WHITE, 14));
+            LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+            layout.topMargin = dp(8);
+            box.addView(entry, layout);
+        }
+    }
+
+    private void tripEditor(Trip trip) {
+        tripEditor(trip, Template.EMPTY);
+    }
+
+    private void tripEditor(Trip trip, Template initialTemplate) {
+        LinearLayout b = form();
+        String initialName = trip != null ? trip.title : initialTemplate == Template.EMPTY ? "" : templateName(initialTemplate);
+        EditText name = field(b,t("Название поездки","Trip name"),initialName,R.id.trip_name,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         EditText start=field(b,t("Начало · ГГГГ-ММ-ДД (необязательно)","Start · YYYY-MM-DD (optional)"),trip==null?"":trip.startDate,R.id.start_date,InputType.TYPE_CLASS_DATETIME);EditText end=field(b,t("Конец · ГГГГ-ММ-ДД (необязательно)","End · YYYY-MM-DD (optional)"),trip==null?"":trip.endDate,R.id.end_date,InputType.TYPE_CLASS_DATETIME);
-        Spinner templates=new Spinner(this);if(trip==null){b.addView(text(t("Стартовый список","Start with"),14,true));templates.setId(R.id.template_spinner);templates.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{t("Пустой список","Empty list"),t("Выходные","Weekend"),t("Рабочая поездка","Business trip"),t("С детьми","With kids")}));b.addView(templates,new LinearLayout.LayoutParams(-1,dp(56)));b.addView(text(t("Все вещи, участники и сумки можно менять.","All items, people and bags can be changed."),14,false));}
+        Spinner templates = new Spinner(this);
+        if (trip == null) {
+            b.addView(text(t("Стартовый список","Start with"),14,true));
+            templates.setId(R.id.template_spinner);
+            List<String> templateNames = new ArrayList<>();
+            for (Template template : Template.values()) templateNames.add(templateName(template));
+            templates.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,templateNames));
+            templates.setSelection(initialTemplate.ordinal());
+            b.addView(templates,new LinearLayout.LayoutParams(-1,dp(56)));
+            b.addView(text(t("Все вещи, участники и сумки можно менять.","All items, people and bags can be changed."),14,false));
+        }
         AlertDialog d=dialog(trip==null?t("Новая поездка","New trip"):t("Изменить поездку","Edit trip"),b);trackEditor(d,"trip",trip==null?-1:trip.id);d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->safe(()->{String n=name.getText().toString().trim(),s=start.getText().toString().trim(),e=end.getText().toString().trim();if(n.isEmpty()){name.setError(t("Введите название","Enter a name"));return;}if(!validDate(s)||!validDate(e)||(!s.isEmpty()&&!e.isEmpty()&&s.compareTo(e)>0)){end.setError(t("Проверьте даты","Check dates"));return;}if(trip==null){tripId=repository.createTrip(n,s,e,Template.values()[templates.getSelectedItemPosition()],english);resetTripFilters();}else offerUndo(repository.updateTrip(trip.id,n,s,e));d.dismiss();refresh(false);})));d.show();}
     private boolean validDate(String s){if(s.isEmpty())return true;try{LocalDate.parse(s);return s.matches("\\d{4}-\\d{2}-\\d{2}");}catch(Exception e){return false;}}
     private String emptyMessage(Trip trip) {
@@ -234,13 +320,14 @@ public final class MainActivity extends ComponentActivity {
         @Override public Holder onCreateViewHolder(ViewGroup p,int type){LinearLayout v=column();v.setPadding(dp(16),dp(8),dp(16),dp(8));v.setLayoutParams(new RecyclerView.LayoutParams(-1,-2));return new Holder(v);}
         @Override public void onBindViewHolder(Holder h,int position){LinearLayout box=h.box;box.removeAllViews();box.setPadding(dp(16),dp(8),dp(16),dp(8));Entry e=data.get(position);Trip trip=tripId<0?null:repository.getTrip(tripId);
             if(e.type.equals("intro")){box.addView(text(t("Легче собраться.","Ready to go."),30,true));TextView sub=text(t("Кому. В какую сумку. Что осталось.","Whose item. Which bag. What is left."),16,false);sub.setTextColor(MUTED);box.addView(sub);}
+            else if(e.type.equals("starter_templates")){showStarterTemplates(box);}
             else if(e.type.equals("empty")){box.setPadding(dp(24),dp(28),dp(24),dp(28));box.addView(text((String)e.value,18,false));}
             else if(e.type.equals("group")){TextView v=text((String)e.value,18,true);v.setTextColor(TEAL);box.addView(v);}
             else if(e.type.equals("trip")||e.type.equals("hero")){Trip v=(Trip)e.value;LinearLayout card=column();card.setPadding(dp(16),dp(14),dp(16),dp(14));card.setBackground(round(Color.WHITE,18));LinearLayout header=row();TextView n=text(v.title,e.type.equals("hero")?26:22,true);header.addView(n,new LinearLayout.LayoutParams(0,-2,1));Button more=button("⋮",b->tripMenu(v,b));more.setContentDescription(t("Действия с поездкой ","Trip actions ")+v.title);header.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));card.addView(header);
                 if(!v.startDate.isEmpty()||!v.endDate.isEmpty())card.addView(text(v.startDate+(v.endDate.isEmpty()?"":" — "+v.endDate),14,false));int packed=0;for(Item i:v.items)if(i.packed)packed++;card.addView(text(t("Собрано ","Packed ")+packed+" / "+v.items.size(),16,true));ProgressBar progress=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(Math.max(1,v.items.size()));progress.setProgress(packed);card.addView(progress,new LinearLayout.LayoutParams(-1,dp(12)));
                 if(e.type.equals("trip")){Button open=button(t("Открыть список →","Open list →"),b->openTrip(v.id));card.addView(open);}else{Button owners=button(t("Участники и сумки","People and bags"),b->manageOwners(v));owners.setId(R.id.owners_button);card.addView(owners);Button share=button(t("Поделиться списком","Share list"),b->shareTrip(v));share.setId(R.id.share_button);card.addView(share);}box.addView(card);}
             else if(e.type.equals("filters")){Button search=button(query.isEmpty()?t("Найти вещь","Find item"):t("Поиск: ","Search: ")+query,v->searchItems());search.setId(R.id.search_button);box.addView(search);CheckBox filter=new CheckBox(MainActivity.this);filter.setId(R.id.remaining_filter);filter.setText(t("Осталось собрать","Remaining to pack"));filter.setTextSize(16);filter.setMinHeight(dp(48));filter.setChecked(remaining);filter.setOnCheckedChangeListener((b,c)->{remaining=c;refresh(true);});box.addView(filter);Button group=button(t("Группировка: ","Group: ")+(grouping==Grouping.NONE?t("по порядку","in order"):grouping==Grouping.PERSON?t("по участнику","by person"):t("по сумке","by bag")),v->new AlertDialog.Builder(MainActivity.this).setTitle(t("Группировка","Group items")).setSingleChoiceItems(new String[]{t("По порядку","In order"),t("По участнику","By person"),t("По сумке","By bag")},grouping.ordinal(),(d,i)->{grouping=Grouping.values()[i];d.dismiss();refresh(false);}).show());group.setId(R.id.group_button);box.addView(group);}
-            else if(e.type.equals("item")){Item i=(Item)e.value;LinearLayout r=row();r.setPadding(dp(8),dp(6),dp(4),dp(6));r.setBackground(round(i.packed?0xffe5eee6:Color.WHITE,14));CheckBox mark=new CheckBox(MainActivity.this);mark.setChecked(i.packed);mark.setMinHeight(dp(48));mark.setContentDescription(t("Собрано: ","Packed: ")+i.name+" × "+i.quantity+" · "+(trip.personName(i.personId).isEmpty()?t("Общее","Shared"):trip.personName(i.personId))+" · "+(trip.bagName(i.bagId).isEmpty()?t("Без сумки","No bag"):trip.bagName(i.bagId)));mark.setTag("packed_"+i.id);mark.setOnCheckedChangeListener((b,c)->safe(()->{offerUndo(repository.setPacked(tripId,i.id,c));refresh(true);}));r.addView(mark,new LinearLayout.LayoutParams(dp(48),-2));LinearLayout detail=column();TextView n=text(i.name+" × "+i.quantity,18,true);detail.addView(n);String person=trip.personName(i.personId),bag=trip.bagName(i.bagId);TextView metadata=text((person.isEmpty()?t("Общее","Shared"):person)+" · "+(bag.isEmpty()?t("Без сумки","No bag"):bag),14,false);metadata.setTextColor(MUTED);detail.addView(metadata);detail.setOnClickListener(v->itemEditor(i));detail.setPadding(0,dp(4),0,dp(4));detail.setMinimumHeight(dp(48));r.addView(detail,new LinearLayout.LayoutParams(0,-2,1));Button more=button("⋮",v->itemMenu(i,v));more.setContentDescription(t("Действия с вещью ","Item actions ")+i.name);r.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));box.addView(r);}
+            else if(e.type.equals("item")){Item i=(Item)e.value;LinearLayout r=row();r.setPadding(dp(8),dp(6),dp(4),dp(6));r.setBackground(round(i.packed?0xffe5eee6:Color.WHITE,14));CheckBox mark=new CheckBox(MainActivity.this);mark.setChecked(i.packed);mark.setMinHeight(dp(48));mark.setContentDescription(t("Собрано: ","Packed: ")+i.name+" × "+i.quantity+" · "+(trip.personName(i.personId).isEmpty()?t("Общее","Shared"):trip.personName(i.personId))+" · "+(trip.bagName(i.bagId).isEmpty()?t("Без сумки","No bag"):trip.bagName(i.bagId)));mark.setTag("packed_"+i.id);mark.setOnCheckedChangeListener((b,c)->safe(()->changePackedMark(i,c)));r.addView(mark,new LinearLayout.LayoutParams(dp(48),-2));LinearLayout detail=column();TextView n=text(i.name+" × "+i.quantity,18,true);detail.addView(n);String person=trip.personName(i.personId),bag=trip.bagName(i.bagId);TextView metadata=text((person.isEmpty()?t("Общее","Shared"):person)+" · "+(bag.isEmpty()?t("Без сумки","No bag"):bag),14,false);metadata.setTextColor(MUTED);detail.addView(metadata);detail.setOnClickListener(v->itemEditor(i));detail.setPadding(0,dp(4),0,dp(4));detail.setMinimumHeight(dp(48));r.addView(detail,new LinearLayout.LayoutParams(0,-2,1));Button more=button("⋮",v->itemMenu(i,v));more.setContentDescription(t("Действия с вещью ","Item actions ")+i.name);r.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));box.addView(r);}
         }
         final class Holder extends RecyclerView.ViewHolder{final LinearLayout box;Holder(LinearLayout v){super(v);box=v;}}
     }

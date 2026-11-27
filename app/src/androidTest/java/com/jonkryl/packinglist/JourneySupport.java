@@ -127,7 +127,7 @@ final class JourneySupport {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         android.content.SharedPreferences preferences = context.getSharedPreferences("ad_privacy", Context.MODE_PRIVATE);
         if (preferences.getBoolean("choice_set", false)) return;
-        assertNotNull("First launch requires the ad privacy dialog",
+        assertNotNull("The first eligible banner needs the ad privacy dialog",
                 device().wait(Until.findObject(By.text("Ad privacy")), 5000));
         UiObject2 contextual = device().wait(Until.findObject(By.text("Contextual ads").enabled(true)), 2000);
         if (contextual == null || contextual.getVisibleBounds().isEmpty()) {
@@ -315,6 +315,7 @@ final class JourneySupport {
     static void openOriginalFromHome() throws Exception {
         UiObject2 back = device().findObject(By.desc("All trips"));
         if (back != null) back.click();
+        acceptContextualIfNeeded();
         mainText(TITLE);
         UiObject2 label = text(TITLE);
         UiObject2 card = label.getParent().getParent();

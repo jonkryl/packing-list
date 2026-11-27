@@ -25,7 +25,14 @@ public final class PackingJourneyTest {
         assertOffline();
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             try {
-            acceptContextualIfNeeded();
+            view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
+            clickText("Weekend");
+            view(R.id.trip_name).check(matches(withText("Weekend")));
+            view(R.id.template_spinner).check(matches(withSpinnerText("Weekend")));
+            scenario.recreate();
+            view(R.id.trip_name).check(matches(withText("Weekend")));
+            view(R.id.template_spinner).check(matches(withSpinnerText("Weekend")));
+            view(android.R.id.button2).perform(click());
             view(R.id.add_button).perform(click());
             input(R.id.trip_name, TITLE);
             input(R.id.start_date, "2026-10-10");
@@ -49,6 +56,7 @@ public final class PackingJourneyTest {
             long[] idsBefore = adapterIds(scenario);
             long packedId = initial.items.get(0).id;
             clickPackingMark(packedId);
+            view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
             assertTrue(trip(scenario).items.get(0).packed);
             assertArrayEquals("Packing marks must retain row IDs and order", idsBefore, adapterIds(scenario));
             screenshot("01-en-trip");

@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -44,6 +45,7 @@ public final class BannerController {
     private FrameLayout host;
     private BannerAdView banner;
     private AlertDialog privacyDialog;
+    private boolean placementEnabled;
     private boolean started;
     private boolean destroyed;
     private boolean initialized;
@@ -87,11 +89,31 @@ public final class BannerController {
         if (destroyed || host != null) return;
         host = container;
         host.setContentDescription(text("Реклама", "Advertisement"));
-        host.post(() -> {
-            reserveSlot();
-            if (preferences.getBoolean("choice_set", false)) initialize();
-            else showChoice(true);
+        host.setVisibility(View.GONE);
+        host.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right > left && right - left != oldRight - oldLeft) requestBanner();
         });
+    }
+
+    public void setPlacementEnabled(boolean enabled) {
+        if (destroyed || host == null || placementEnabled == enabled) return;
+        placementEnabled = enabled;
+        if (enabled) {
+            host.setVisibility(View.VISIBLE);
+            host.post(this::showPlacement);
+        } else {
+            cancelRetry();
+            cancelTimeout();
+            releaseBanner();
+            host.setVisibility(View.GONE);
+        }
+    }
+
+    private void showPlacement() {
+        if (!started || !placementEnabled || destroyed) return;
+        reserveSlot();
+        if (preferences.getBoolean("choice_set", false)) initialize();
+        else showChoice(true);
     }
 
     public void onStart() {
@@ -107,8 +129,7 @@ public final class BannerController {
                 // Ads can still load; failure to watch network state never affects local lists.
             }
         }
-        if (preferences.getBoolean("choice_set", false)) initialize();
-        if (host != null) host.post(this::requestBanner);
+        if (host != null) host.post(this::showPlacement);
     }
 
     public void onStop() {
@@ -131,7 +152,7 @@ public final class BannerController {
     }
 
     private void initialize() {
-        if (destroyed || !preferences.getBoolean("choice_set", false)) return;
+        if (destroyed || !started || !placementEnabled || !preferences.getBoolean("choice_set", false)) return;
         applyPrivacy();
         if (initialized) { requestBanner(); return; }
         if (initializing) return;
@@ -161,7 +182,7 @@ public final class BannerController {
     }
 
     private void requestBanner() {
-        if (destroyed || !started || activity.isFinishing() || activity.isDestroyed()
+        if (destroyed || !started || !placementEnabled || activity.isFinishing() || activity.isDestroyed()
                 || host == null || !initialized || loading || banner != null || pendingRetry != null) return;
         if (!hasNetwork()) { networkAvailable = false; return; }
         BannerAdSize size = reserveSlot();
@@ -209,7 +230,7 @@ public final class BannerController {
     }
 
     private void scheduleRetry() {
-        if (destroyed || !started || pendingRetry != null) return;
+        if (destroyed || !started || !placementEnabled || pendingRetry != null) return;
         long delay = retries.failed();
         if (delay < 0) return;
         pendingRetry = () -> {
