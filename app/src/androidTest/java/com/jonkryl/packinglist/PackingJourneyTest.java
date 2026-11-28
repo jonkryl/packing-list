@@ -23,6 +23,9 @@ public final class PackingJourneyTest {
     @Test public void createEditDuplicatePackFilterUndoAndCopy() throws Exception {
         locale("en");
         assertOffline();
+        assertTrue(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext()
+                .getSharedPreferences("ad_privacy", android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("choice_set", true).putBoolean("personalized", true).commit());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             try {
             view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));

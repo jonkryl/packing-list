@@ -21,9 +21,24 @@ if (manifest.get("package"), manifest.get(namespace + "versionCode"), manifest.g
 uses_sdk = manifest.find("uses-sdk")
 if uses_sdk is None or uses_sdk.get(namespace + "minSdkVersion") != "24" or uses_sdk.get(namespace + "targetSdkVersion") != "36":
     raise SystemExit("AAB min/target SDK does not match 24/36")
-permissions = {permission.get(namespace + "name") for permission in manifest.findall("uses-permission")}
-if "com.google.android.gms.permission.AD_ID" in permissions:
-    raise SystemExit("AAB unexpectedly requests Android advertising ID")
-if "com.google.android.gms.permission.AD_ID" in Path("release-output/merged-manifest.txt").read_text():
-    raise SystemExit("APK unexpectedly requests Android advertising ID")
+expected_permissions = {
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.INTERNET",
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+    "com.google.android.gms.permission.AD_ID",
+    package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+}
+aab_permissions = {
+    permission.get(namespace + "name")
+    for permission in manifest
+    if permission.tag.startswith("uses-permission")
+}
+apk_permissions = set(re.findall(r"^uses-permission(?:-sdk-\d+)?: name='([^']+)'", badging, re.MULTILINE))
+for kind, permissions in (("AAB", aab_permissions), ("APK", apk_permissions)):
+    if permissions != expected_permissions:
+        raise SystemExit(
+            f"{kind} permissions differ from the release allowlist. "
+            f"Missing: {sorted(expected_permissions - permissions)}. "
+            f"Unexpected: {sorted(permissions - expected_permissions)}."
+        )
 print("APK and AAB package, version, min/target SDK and advertising ID policy verified")

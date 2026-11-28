@@ -126,18 +126,19 @@ final class JourneySupport {
     static void acceptContextualIfNeeded() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         android.content.SharedPreferences preferences = context.getSharedPreferences("ad_privacy", Context.MODE_PRIVATE);
-        if (preferences.getBoolean("choice_set", false)) return;
+        if (preferences.getInt("privacy_notice_version", 0) == 2) return;
         assertNotNull("The first eligible banner needs the ad privacy dialog",
                 device().wait(Until.findObject(By.text("Ad privacy")), 5000));
         // A clipped accessibility node can have nonempty bounds without a tappable center.
         // Scroll the actual dialog before clicking its fully displayed choice.
-        focusedView(withText("Contextual ads"))
+        focusedView(withText("Decline personalization"))
                 .perform(scrollTo())
                 .check(matches(allOf(isEnabled(), isCompletelyDisplayed())))
                 .perform(click());
         assertTrue("Privacy dialog must close after choosing contextual advertising",
                 device().wait(Until.gone(By.text("Ad privacy")), 5000));
-        assertTrue("The required privacy choice must be persisted", preferences.getBoolean("choice_set", false));
+        assertEquals("The new privacy notice choice must be persisted", 2,
+                preferences.getInt("privacy_notice_version", 0));
         assertFalse("Contextual advertising must not grant personalization", preferences.getBoolean("personalized", true));
         device().waitForIdle();
     }

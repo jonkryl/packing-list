@@ -47,7 +47,7 @@
     "allFunctionalityAvailableWithoutSpecialAccess": true,
     "loginRequired": false,
     "reviewerCredentialsRequired": false,
-    "reviewerInstructions": "At first launch select Contextual ads; create a trip using a template or an empty list. No login is required. Lists work offline."
+    "reviewerInstructions": "Create a trip using a template or an empty list. Mark an item as packed and return to trips to see Ad privacy. You can select Decline personalization. No login is required. Lists work offline."
   },
   "adsDeclaration": {
     "containsAds": true,
@@ -58,9 +58,8 @@
     "purposes": [
       "Advertising or marketing"
     ],
-    "rationale": "The exact SDK 8.5.0 binary includes an AdvertisingIdClient.getAdvertisingIdInfo/getId path and a direct advertising-ID service fallback. This is SDK API usage; AD_ID permission absence must not be treated as proof that the app never uses the API.",
-    "permissionPresentInSource": false,
-    "nonzeroAdvertisingIdNotClaimed": "For target API33+ current Google Play services require AD_ID and otherwise return a zero ID. This release targets API36 and removes that permission."
+    "rationale": "The Yandex Mobile Ads SDK may use Google Play services advertising ID to select ads and measure advertising performance when the ID is available.",
+    "permissionPresentInSource": true
   },
   "dataSafety": {
     "collectsOrSharesUserData": "Yes",
@@ -77,8 +76,8 @@
       ],
       "requiredOrOptional": "Required",
       "ephemeral": false,
-      "rationale": "Declare residual advertising identifiers as collected/shared. Choosing contextual ads changes personalization consent, while technical ad requests remain. The app has no control that stops all advertising data collection for every user and region, so the entire Device or other IDs data type is Required. This does not assert a nonzero Android Advertising ID without AD_ID permission.",
-      "declarationMethod": "Conservative category coverage; AD_ID permission removal is distinct from all residual technical identifiers."
+      "rationale": "This category includes the Google advertising ID when available to Yandex Mobile Ads, other technical advertising identifiers, and the technical analytics identifier used by AppMetrica. The advertising choice does not stop all collection in this category.",
+      "declarationMethod": "Disclose device or other IDs for both the advertising SDK and AppMetrica."
     },
     "preciseLocation": {
       "collected": false,
@@ -294,5 +293,5 @@
       "url": "https://appmetrica.yandex.com/docs/en/data-security/google-data-safety"
     }
   ],
-  "declarationBasis": "Actual app source, exact SDK8.5.0 Advertising ID API evidence and cited primary provider/platform documentation. Conservatively includes residual advertising identifiers and IP-derived approximate region in both ad modes."
+  "declarationBasis": "App source, the release permission allowlist and provider/platform documentation. Includes advertising identifiers when available, the technical analytics identifier and IP-derived approximate region."
 }
