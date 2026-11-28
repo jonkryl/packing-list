@@ -215,6 +215,21 @@ public final class PackingRepository {
         return id;
     }
 
+    /** Adds the entire pasted checklist in one save, with each name validated as a normal item. */
+    public synchronized UndoToken addItems(long tripId, List<String> names) {
+        Trip trip = requireTrip(tripId);
+        if (names.isEmpty()) throw new IllegalArgumentException("No items to add");
+        List<Item> items = new ArrayList<>(trip.items);
+        long firstId = state.nextId;
+        long next = firstId;
+        for (String itemName : names) {
+            items.add(new Item(next, name(itemName, 160), 1, null, null, false, next));
+            next++;
+        }
+        replaceTrip(copy(trip, trip.people, trip.bags, items), next);
+        return token("paste_items", tripId, firstId, null, next, 0, null);
+    }
+
     public synchronized UndoToken updateItem(long tripId, long itemId, String itemName, int quantity,
                                               Long personId, Long bagId) {
         Trip trip = requireTrip(tripId);
@@ -303,12 +318,19 @@ public final class PackingRepository {
             case "edit_person": restored = undoPersonEdit(trip, token); break;
             case "edit_bag": restored = undoBagEdit(trip, token); break;
             case "edit_item": restored = undoItemEdit(trip, token); break;
+            case "paste_items": restored = undoPastedItems(trip, token.entityId, (Long) token.after); break;
             default: return false;
         }
         if (restored == null) return false;
         replaceTrip(restored, state.nextId);
         token.used = true;
         return true;
+    }
+
+    private Trip undoPastedItems(Trip trip, long firstId, long endId) {
+        List<Item> items = new ArrayList<>(trip.items);
+        if (!items.removeIf(item -> item.id >= firstId && item.id < endId)) return null;
+        return copy(trip, trip.people, trip.bags, items);
     }
 
     private Trip undoTripEdit(Trip trip, Trip before, Trip after) {

@@ -43,6 +43,27 @@ public class PackingRepositoryTest {
         assertEquals(3, find(trip, second).quantity);
     }
 
+    @Test public void pastedItemsAreSavedTogetherAndUndoKeepsOtherItems() {
+        long previous = repository.addItem(tripId, "Passport", 1, null, null);
+        PackingRepository.UndoToken paste = repository.addItems(tripId, Arrays.asList(" Charger ", "Socks", "Socks"));
+        Trip restored = new PackingRepository(storage).getTrip(tripId);
+        assertEquals(4, restored.items.size());
+        assertEquals("Charger", restored.items.get(1).name);
+        assertEquals("Socks", restored.items.get(2).name);
+        assertEquals(1, restored.items.get(3).quantity);
+
+        long later = repository.addItem(tripId, "Map", 1, null, null);
+        assertTrue(repository.undo(paste));
+        assertEquals(Arrays.asList(previous, later), ids(repository.getTrip(tripId).items));
+        assertFalse(repository.undo(paste));
+    }
+
+    @Test public void invalidLineDoesNotSaveAnyPartOfTheList() {
+        assertThrows(IllegalArgumentException.class,
+                () -> repository.addItems(tripId, Arrays.asList("Charger", " ")));
+        assertTrue(new PackingRepository(storage).getTrip(tripId).items.isEmpty());
+    }
+
     @Test public void restartRestoresEveryFieldAndNeverReusesDeletedIds() {
         long person = repository.addPerson(tripId, "Нина");
         long bag = repository.addBag(tripId, "Рюкзак");

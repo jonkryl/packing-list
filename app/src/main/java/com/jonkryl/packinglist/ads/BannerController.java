@@ -36,6 +36,7 @@ import com.yandex.mobile.ads.common.YandexAds;
  */
 public final class BannerController {
     private static final long REQUEST_TIMEOUT_MS = 45_000L;
+    private static final int PRIVACY_NOTICE_VERSION = 2;
     private final Activity activity;
     private final SharedPreferences preferences;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -112,7 +113,7 @@ public final class BannerController {
     private void showPlacement() {
         if (!started || !placementEnabled || destroyed) return;
         reserveSlot();
-        if (preferences.getBoolean("choice_set", false)) initialize();
+        if (hasCurrentPrivacyChoice()) initialize();
         else showChoice(true);
     }
 
@@ -151,8 +152,12 @@ public final class BannerController {
         YandexAds.setAppAdAnalyticsReporting(false);
     }
 
+    private boolean hasCurrentPrivacyChoice() {
+        return preferences.getInt("privacy_notice_version", 0) == PRIVACY_NOTICE_VERSION;
+    }
+
     private void initialize() {
-        if (destroyed || !started || !placementEnabled || !preferences.getBoolean("choice_set", false)) return;
+        if (destroyed || !started || !placementEnabled || !hasCurrentPrivacyChoice()) return;
         applyPrivacy();
         if (initialized) { requestBanner(); return; }
         if (initializing) return;
@@ -183,7 +188,8 @@ public final class BannerController {
 
     private void requestBanner() {
         if (destroyed || !started || !placementEnabled || activity.isFinishing() || activity.isDestroyed()
-                || host == null || !initialized || loading || banner != null || pendingRetry != null) return;
+                || host == null || !initialized || !hasCurrentPrivacyChoice()
+                || loading || banner != null || pendingRetry != null) return;
         if (!hasNetwork()) { networkAvailable = false; return; }
         BannerAdSize size = reserveSlot();
         if (size == null || host.getWidth() <= 0) return;
@@ -282,10 +288,10 @@ public final class BannerController {
         TextView explanation = new TextView(activity);
         explanation.setTextSize(16);
         explanation.setText(text(
-                "Рекламу предоставляет Яндекс. Поездки, имена и списки вещей остаются на этом устройстве. Рекламные запросы могут передавать IP-адрес, сведения об устройстве и технические идентификаторы. Яндекс может определять приблизительный регион по IP-адресу.\n\nМожно разрешить Яндексу обработку данных для персонализации рекламы или выбрать контекстные объявления. Реклама загружается в обоих случаях. Отслеживание местоположения устройства и аналитические отчёты рекламного SDK отключены, разрешение AD_ID не запрашивается. Выбор можно изменить в «Приватность рекламы».\n\nAppMetrica передаёт Яндексу сведения об установках и сессиях, технические сведения об устройстве и приложении и IP-адрес для статистики использования. Содержимое ваших записей не передаётся. В AppMetrica отключены геолокация, рекламные идентификаторы и отчёты об ошибках. Эта статистика работает независимо от выбора персонализации рекламы.",
-                "Ads are provided by Yandex. Trips, names and packing lists stay on this device. Ad requests may send an IP address, device information and technical identifiers. Yandex may infer an approximate region from your IP address.\n\nYou can allow Yandex to process data for personalized advertising or choose contextual ads. Ads load in both cases. Device location tracking and advertising SDK analytics reports are disabled; AD_ID permission is not requested. You can change your choice in Ad privacy.\n\nAppMetrica sends installation and session statistics, technical device and app information and an IP address to Yandex for usage analytics. The contents of your records are not sent. Location, advertising identifiers and crash reports are disabled in AppMetrica. These statistics operate independently of your advertising personalization choice."));
+                "Рекламу предоставляет Яндекс. Рекламные запросы могут передавать IP-адрес, сведения об устройстве и рекламный идентификатор Google, когда он доступен. Эти данные помогают подбирать объявления и оценивать их эффективность. Поездки, имена и списки вещей остаются на устройстве.\n\nПриложение передаёт ваш выбор Яндексу для регионов действия GDPR. Доступностью рекламного идентификатора можно управлять в системных настройках Android. Отслеживание местоположения и аналитические отчёты рекламного SDK отключены. Выбор можно изменить в «Приватность рекламы».\n\nAppMetrica отдельно собирает статистику установок и сессий. Сбор рекламных идентификаторов в AppMetrica отключён.",
+                "Ads are provided by Yandex. Ad requests may send your IP address, device information and the Google advertising ID when available. Yandex uses this data to select ads and measure their performance. Trips, names and packing lists stay on your device.\n\nThe app sends your choice to Yandex for GDPR regions. You can manage advertising ID availability in Android settings. Location tracking and ad SDK analytics reports are disabled. You can change your choice in Ad privacy.\n\nAppMetrica separately collects installation and session statistics. Advertising ID collection is disabled in AppMetrica."));
         content.addView(explanation);
-        Button contextual = choiceButton(text("Контекстная реклама", "Contextual ads"));
+        Button contextual = choiceButton(text("Без согласия на персонализацию", "Decline personalization"));
         Button personalized = choiceButton(text("Разрешить персонализацию", "Allow personalization"));
         Button policy = choiceButton(text("Политика приватности", "Privacy policy"));
         content.addView(contextual);
@@ -317,7 +323,8 @@ public final class BannerController {
     }
 
     private void choose(boolean personalized) {
-        if (!preferences.edit().putBoolean("personalized", personalized).putBoolean("choice_set", true).commit()) {
+        if (!preferences.edit().putBoolean("personalized", personalized)
+                .putInt("privacy_notice_version", PRIVACY_NOTICE_VERSION).commit()) {
             Toast.makeText(activity, text("Не удалось сохранить выбор. Повторите.",
                     "Could not save your choice. Please try again."), Toast.LENGTH_LONG).show();
             return;
