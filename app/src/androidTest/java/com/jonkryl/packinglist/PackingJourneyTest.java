@@ -51,6 +51,7 @@ public final class PackingJourneyTest {
             assertNotEquals(initial.items.get(0).id, initial.items.get(1).id);
             assertNotEquals(initial.items.get(0).personId, initial.items.get(1).personId);
             assertNotEquals(initial.items.get(0).bagId, initial.items.get(1).bagId);
+            verifyPasteAndUndo(scenario, initial);
 
             mainText("Bottle × 1");
             long[] idsBefore = adapterIds(scenario);
@@ -171,6 +172,34 @@ public final class PackingJourneyTest {
             assertEquals(1, trip(restored).packedCount());
             assertEquals(3, trip(restored).items.get(0).quantity);
         }
+    }
+
+    private void verifyPasteAndUndo(ActivityScenario<MainActivity> scenario, Trip initial) throws Exception {
+        tripMenu(initial.title);
+        clickText("Paste packing list");
+        String pasted = "  Charger  \n\nMap";
+        input(R.id.pasted_items, pasted);
+        scenario.recreate();
+        view(R.id.pasted_items).check(matches(withText(pasted)));
+        view(android.R.id.button1).check(matches(withText("Add items"))).perform(click());
+
+        Trip updated = trip(scenario);
+        int previousSize = initial.items.size();
+        assertEquals("Blank lines must not create items", previousSize + 2, updated.items.size());
+        assertEquals("Charger", updated.items.get(previousSize).name);
+        assertEquals("Map", updated.items.get(previousSize + 1).name);
+        mainText("Charger × 1");
+        mainText("Map × 1");
+
+        scenario.recreate();
+        view(R.id.undo_button).check(matches(isDisplayed())).perform(click());
+        Trip restored = trip(scenario);
+        assertEquals("One undo must remove all pasted items", previousSize, restored.items.size());
+        for (int index = 0; index < previousSize; index++) {
+            assertEquals("Undo must preserve existing item IDs and order",
+                    initial.items.get(index).id, restored.items.get(index).id);
+        }
+        android.util.Log.i("SobranoJourney", "PASS: multiline packing list, restored draft and batch undo");
     }
 
     private void deletedTripFiltersDoNotHideNewTemplate(ActivityScenario<MainActivity> scenario) throws Exception {
