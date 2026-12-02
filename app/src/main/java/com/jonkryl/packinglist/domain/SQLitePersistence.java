@@ -23,7 +23,7 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
 
     /** Custom name is useful for isolated real-device tests; null creates an in-memory database. */
     public SQLitePersistence(Context context, String databaseName) {
-        super(context.getApplicationContext(), databaseName, null, 1);
+        super(context.getApplicationContext(), databaseName, null, 2);
         setWriteAheadLoggingEnabled(true);
     }
 
@@ -36,7 +36,8 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
         db.execSQL("CREATE TABLE metadata (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
         db.execSQL("INSERT INTO metadata(key,value) VALUES ('next_id',1)");
         db.execSQL("CREATE TABLE trips (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
-                + "start_date TEXT NOT NULL, end_date TEXT NOT NULL, trip_order INTEGER NOT NULL)");
+                + "start_date TEXT NOT NULL, end_date TEXT NOT NULL, trip_order INTEGER NOT NULL, "
+                + "source_template TEXT, ever_packed INTEGER NOT NULL DEFAULT 0 CHECK(ever_packed IN (0,1)))");
         db.execSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, trip_id INTEGER NOT NULL, "
                 + "name TEXT NOT NULL, list_order INTEGER NOT NULL, UNIQUE(id,trip_id), "
                 + "FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE CASCADE)");
@@ -46,7 +47,8 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
         db.execSQL("CREATE TABLE items (id INTEGER PRIMARY KEY, trip_id INTEGER NOT NULL, "
                 + "name TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 9999), "
                 + "person_id INTEGER, bag_id INTEGER, packed INTEGER NOT NULL CHECK(packed IN (0,1)), "
-                + "item_order INTEGER NOT NULL, FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE CASCADE, "
+                + "item_order INTEGER NOT NULL, important INTEGER NOT NULL DEFAULT 0 CHECK(important IN (0,1)), "
+                + "FOREIGN KEY(trip_id) REFERENCES trips(id) ON DELETE CASCADE, "
                 + "FOREIGN KEY(person_id,trip_id) REFERENCES people(id,trip_id), "
                 + "FOREIGN KEY(bag_id,trip_id) REFERENCES bags(id,trip_id))");
         db.execSQL("CREATE INDEX items_trip_order ON items(trip_id,item_order,id)");
@@ -55,7 +57,14 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Release 1 has one schema. Never drop a user's packing lists on an unexpected version.
+        if (oldVersion == 1 && newVersion == 2) {
+            db.execSQL("ALTER TABLE items ADD COLUMN important INTEGER NOT NULL DEFAULT 0 CHECK(important IN (0,1))");
+            db.execSQL("ALTER TABLE trips ADD COLUMN source_template TEXT");
+            db.execSQL("ALTER TABLE trips ADD COLUMN ever_packed INTEGER NOT NULL DEFAULT 0 CHECK(ever_packed IN (0,1))");
+            db.execSQL("UPDATE trips SET ever_packed=1 WHERE EXISTS "
+                    + "(SELECT 1 FROM items WHERE items.trip_id=trips.id AND items.packed=1)");
+            return;
+        }
         throw new IllegalStateException("Unsupported database upgrade " + oldVersion + " → " + newVersion);
     }
 
@@ -69,9 +78,12 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
             try (Cursor cursor = db.rawQuery("SELECT value FROM metadata WHERE key='next_id'", null)) {
                 if (cursor.moveToFirst()) nextId = cursor.getLong(0);
             }
-            try (Cursor cursor = db.rawQuery("SELECT id,title,start_date,end_date FROM trips ORDER BY trip_order,id", null)) {
+            try (Cursor cursor = db.rawQuery("SELECT id,title,start_date,end_date,source_template,ever_packed "
+                    + "FROM trips ORDER BY trip_order,id", null)) {
                 while (cursor.moveToNext()) {
-                    TripBuilder trip = new TripBuilder(cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getString(3));
+                    Template template = cursor.isNull(4) ? null : Template.valueOf(cursor.getString(4));
+                    TripBuilder trip = new TripBuilder(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                            cursor.getString(3), template, cursor.getInt(5) == 1);
                     trips.put(trip.id, trip);
                 }
             }
@@ -89,7 +101,7 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
                     trip.bags.add(new Bag(cursor.getLong(0), cursor.getString(2)));
                 }
             }
-            try (Cursor cursor = db.rawQuery("SELECT id,trip_id,name,quantity,person_id,bag_id,packed,item_order "
+            try (Cursor cursor = db.rawQuery("SELECT id,trip_id,name,quantity,person_id,bag_id,packed,item_order,important "
                     + "FROM items ORDER BY trip_id,item_order,id", null)) {
                 while (cursor.moveToNext()) {
                     TripBuilder trip = trips.get(cursor.getLong(1));
@@ -97,7 +109,7 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
                     Long personId = cursor.isNull(4) ? null : cursor.getLong(4);
                     Long bagId = cursor.isNull(5) ? null : cursor.getLong(5);
                     trip.items.add(new Item(cursor.getLong(0), cursor.getString(2), cursor.getInt(3),
-                            personId, bagId, cursor.getInt(6) == 1, cursor.getLong(7)));
+                            personId, bagId, cursor.getInt(6) == 1, cursor.getInt(8) == 1, cursor.getLong(7)));
                 }
             }
             List<Trip> result = new ArrayList<>();
@@ -126,6 +138,8 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
                 values.put("start_date", trip.startDate);
                 values.put("end_date", trip.endDate);
                 values.put("trip_order", tripIndex);
+                values.put("source_template", trip.sourceTemplate == null ? null : trip.sourceTemplate.name());
+                values.put("ever_packed", trip.everPacked ? 1 : 0);
                 db.insertOrThrow("trips", null, values);
                 for (int i = 0; i < trip.people.size(); i++) {
                     Person person = trip.people.get(i);
@@ -155,6 +169,7 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
                     if (item.bagId == null) values.putNull("bag_id"); else values.put("bag_id", item.bagId);
                     values.put("packed", item.packed ? 1 : 0);
                     values.put("item_order", item.order);
+                    values.put("important", item.important ? 1 : 0);
                     db.insertOrThrow("items", null, values);
                 }
             }
@@ -173,12 +188,16 @@ public final class SQLitePersistence extends SQLiteOpenHelper implements Packing
         final String title;
         final String startDate;
         final String endDate;
+        final Template sourceTemplate;
+        final boolean everPacked;
         final List<Person> people = new ArrayList<>();
         final List<Bag> bags = new ArrayList<>();
         final List<Item> items = new ArrayList<>();
-        TripBuilder(long id, String title, String startDate, String endDate) {
+        TripBuilder(long id, String title, String startDate, String endDate, Template sourceTemplate, boolean everPacked) {
             this.id = id; this.title = title; this.startDate = startDate; this.endDate = endDate;
+            this.sourceTemplate = sourceTemplate;
+            this.everPacked = everPacked;
         }
-        Trip build() { return new Trip(id, title, startDate, endDate, people, bags, items); }
+        Trip build() { return new Trip(id, title, startDate, endDate, people, bags, items, sourceTemplate, everPacked); }
     }
 }

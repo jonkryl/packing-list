@@ -30,12 +30,21 @@ public final class PackingJourneyTest {
             try {
             view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
             clickText("Weekend");
-            view(R.id.trip_name).check(matches(withText("Weekend")));
-            view(R.id.template_spinner).check(matches(withSpinnerText("Weekend")));
+            view(android.R.id.button1).check(matches(withText("Create list")));
             scenario.recreate();
+            view(android.R.id.button1).check(matches(withText("Create list"))).perform(click());
+            Trip weekend = trip(scenario);
+            assertEquals("Weekend", weekend.title);
+            assertFalse(weekend.items.isEmpty());
+            assertTrue(weekend.startDate.isEmpty());
+            tripMenu("Weekend");
+            clickText("Edit trip");
             view(R.id.trip_name).check(matches(withText("Weekend")));
-            view(R.id.template_spinner).check(matches(withSpinnerText("Weekend")));
-            view(android.R.id.button2).perform(click());
+            input(R.id.start_date, "2026-10-10");
+            input(R.id.end_date, "2026-10-12");
+            save();
+            assertEquals("2026-10-10", trip(scenario).startDate);
+            tripMenu("Weekend"); clickText("Delete trip"); view(android.R.id.button1).perform(click());
             view(R.id.add_button).perform(click());
             input(R.id.trip_name, TITLE);
             input(R.id.start_date, "2026-10-10");
@@ -121,6 +130,14 @@ public final class PackingJourneyTest {
             mainText("Ada Rivera"); screenshot("03-en-by-person");
             clickMainId("group_button"); clickText("By bag");
             mainText("Cabin bag"); screenshot("04-en-by-bag");
+            mainText("Packed 1 of 1 · 0 remaining");
+            focusedView(withContentDescription("Collapse · Cabin bag")).perform(fullyRevealMainTarget(), click());
+            assertFalse(containsId(adapterIds(scenario), packedId));
+            scenario.recreate();
+            assertFalse(containsId(adapterIds(scenario), packedId));
+            mainText("Cabin bag");
+            focusedView(withContentDescription("Expand · Cabin bag")).perform(fullyRevealMainTarget(), click());
+            assertTrue(containsId(adapterIds(scenario), packedId));
             clickMainId("group_button"); clickText("In order");
 
             Trip original = trip(scenario);
@@ -223,8 +240,9 @@ public final class PackingJourneyTest {
         view(R.id.undo_button).check(matches(isDisplayed()));
 
         view(R.id.add_button).perform(click());
-        input(R.id.trip_name, "Fresh weekend");
-        spinner(R.id.template_spinner, "Weekend"); save();
+        spinner(R.id.template_spinner, "Weekend");
+        view(R.id.trip_name).check(matches(withText("Weekend")));
+        input(R.id.trip_name, "Fresh weekend"); save();
         Trip fresh = trip(scenario);
         assertTrue("The new template must contain items unrelated to the old search", fresh.items.size() > 1);
         for (Item item : fresh.items) {

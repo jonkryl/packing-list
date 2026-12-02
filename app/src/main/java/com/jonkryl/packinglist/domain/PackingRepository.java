@@ -22,6 +22,13 @@ public final class PackingRepository {
         void write(State state);
     }
 
+    public enum UsageEvent { TRIP_CREATED, ITEM_ADDED, FIRST_ITEM_PACKED }
+
+    @FunctionalInterface
+    public interface Usage {
+        void record(UsageEvent event, Template template);
+    }
+
     public static final class UndoToken {
         public final String kind;
         public final long tripId;
@@ -48,10 +55,16 @@ public final class PackingRepository {
     }
 
     private final Persistence persistence;
+    private final Usage usage;
     private State state;
 
     public PackingRepository(Persistence persistence) {
+        this(persistence, (event, template) -> {});
+    }
+
+    public PackingRepository(Persistence persistence, Usage usage) {
         this.persistence = Objects.requireNonNull(persistence, "persistence");
+        this.usage = Objects.requireNonNull(usage, "usage");
         State loaded = persistence.read();
         state = loaded == null ? State.empty() : loaded;
         long largest = 0;
@@ -101,8 +114,9 @@ public final class PackingRepository {
             }
         }
         List<Trip> trips = new ArrayList<>(state.trips);
-        trips.add(new Trip(tripId, cleanTitle, start, end, people, bags, items));
+        trips.add(new Trip(tripId, cleanTitle, start, end, people, bags, items, template, false));
         commit(new State(next, trips));
+        usage.record(UsageEvent.TRIP_CREATED, template);
         return tripId;
     }
 
@@ -112,7 +126,7 @@ public final class PackingRepository {
         String end = date(endDate);
         datesInOrder(start, end);
         Trip after = new Trip(before.id, name(title, 120), start, end,
-                before.people, before.bags, before.items);
+                before.people, before.bags, before.items, before.sourceTemplate, before.everPacked);
         replaceTrip(after, state.nextId);
         return token("edit_trip", tripId, tripId, before, after, 0, null);
     }
@@ -157,7 +171,8 @@ public final class PackingRepository {
         for (Item item : trip.items) {
             if (Objects.equals(item.personId, personId)) {
                 reassigned.add(item.id);
-                items.add(new Item(item.id, item.name, item.quantity, null, item.bagId, item.packed, item.order));
+                items.add(new Item(item.id, item.name, item.quantity, null, item.bagId,
+                        item.packed, item.important, item.order));
             } else items.add(item);
         }
         replaceTrip(copy(trip, people, trip.bags, items), state.nextId);
@@ -195,7 +210,8 @@ public final class PackingRepository {
         for (Item item : trip.items) {
             if (Objects.equals(item.bagId, bagId)) {
                 reassigned.add(item.id);
-                items.add(new Item(item.id, item.name, item.quantity, item.personId, null, item.packed, item.order));
+                items.add(new Item(item.id, item.name, item.quantity, item.personId, null,
+                        item.packed, item.important, item.order));
             } else items.add(item);
         }
         replaceTrip(copy(trip, trip.people, bags, items), state.nextId);
@@ -203,6 +219,11 @@ public final class PackingRepository {
     }
 
     public synchronized long addItem(long tripId, String itemName, int quantity, Long personId, Long bagId) {
+        return addItem(tripId, itemName, quantity, personId, bagId, false);
+    }
+
+    public synchronized long addItem(long tripId, String itemName, int quantity, Long personId, Long bagId,
+                                     boolean important) {
         Trip trip = requireTrip(tripId);
         checkReferences(trip, personId, bagId);
         checkQuantity(quantity);
@@ -210,8 +231,9 @@ public final class PackingRepository {
         // A never-reused sequence also keeps undo of the last removed item before later additions.
         long order = id;
         List<Item> items = new ArrayList<>(trip.items);
-        items.add(new Item(id, name(itemName, 160), quantity, personId, bagId, false, order));
+        items.add(new Item(id, name(itemName, 160), quantity, personId, bagId, false, important, order));
         replaceTrip(copy(trip, trip.people, trip.bags, items), id + 1);
+        usage.record(UsageEvent.ITEM_ADDED, trip.sourceTemplate);
         return id;
     }
 
@@ -227,17 +249,29 @@ public final class PackingRepository {
             next++;
         }
         replaceTrip(copy(trip, trip.people, trip.bags, items), next);
+        usage.record(UsageEvent.ITEM_ADDED, trip.sourceTemplate);
         return token("paste_items", tripId, firstId, null, next, 0, null);
     }
 
     public synchronized UndoToken updateItem(long tripId, long itemId, String itemName, int quantity,
                                               Long personId, Long bagId) {
+        return editItem(tripId, itemId, itemName, quantity, personId, bagId, null);
+    }
+
+    public synchronized UndoToken updateItem(long tripId, long itemId, String itemName, int quantity,
+                                              Long personId, Long bagId, boolean important) {
+        return editItem(tripId, itemId, itemName, quantity, personId, bagId, important);
+    }
+
+    private UndoToken editItem(long tripId, long itemId, String itemName, int quantity,
+                                Long personId, Long bagId, Boolean important) {
         Trip trip = requireTrip(tripId);
         checkReferences(trip, personId, bagId);
         checkQuantity(quantity);
         int index = itemIndex(trip, itemId);
         Item before = trip.items.get(index);
-        Item after = new Item(itemId, name(itemName, 160), quantity, personId, bagId, before.packed, before.order);
+        Item after = new Item(itemId, name(itemName, 160), quantity, personId, bagId,
+                before.packed, important == null ? before.important : important, before.order);
         List<Item> items = new ArrayList<>(trip.items);
         items.set(index, after);
         replaceTrip(copy(trip, trip.people, trip.bags, items), state.nextId);
@@ -248,10 +282,15 @@ public final class PackingRepository {
         Trip trip = requireTrip(tripId);
         int index = itemIndex(trip, itemId);
         Item before = trip.items.get(index);
-        Item after = new Item(itemId, before.name, before.quantity, before.personId, before.bagId, packed, before.order);
+        Item after = new Item(itemId, before.name, before.quantity, before.personId, before.bagId,
+                packed, before.important, before.order);
         List<Item> items = new ArrayList<>(trip.items);
         items.set(index, after);
-        replaceTrip(copy(trip, trip.people, trip.bags, items), state.nextId);
+        boolean first = packed && !before.packed && !trip.everPacked;
+        Trip updated = new Trip(trip.id, trip.title, trip.startDate, trip.endDate,
+                trip.people, trip.bags, items, trip.sourceTemplate, trip.everPacked || first);
+        replaceTrip(updated, state.nextId);
+        if (first) usage.record(UsageEvent.FIRST_ITEM_PACKED, trip.sourceTemplate);
         return token("edit_item", tripId, itemId, before, after, index, null);
     }
 
@@ -284,11 +323,13 @@ public final class PackingRepository {
         }
         for (Item item : original.items) {
             items.add(new Item(next++, item.name, item.quantity, personIds.get(item.personId),
-                    bagIds.get(item.bagId), !resetPacked && item.packed, item.order));
+                    bagIds.get(item.bagId), !resetPacked && item.packed, item.important, item.order));
         }
         List<Trip> trips = new ArrayList<>(state.trips);
-        trips.add(new Trip(newId, name(title, 120), original.startDate, original.endDate, people, bags, items));
+        trips.add(new Trip(newId, name(title, 120), original.startDate, original.endDate, people, bags, items,
+                original.sourceTemplate, items.stream().anyMatch(item -> item.packed)));
         commit(new State(next, trips));
+        usage.record(UsageEvent.TRIP_CREATED, original.sourceTemplate);
         return newId;
     }
 
@@ -342,7 +383,8 @@ public final class PackingRepository {
             start = trip.startDate;
             end = trip.endDate;
         }
-        return new Trip(trip.id, title, start, end, trip.people, trip.bags, trip.items);
+        return new Trip(trip.id, title, start, end, trip.people, trip.bags, trip.items,
+                trip.sourceTemplate, trip.everPacked);
     }
 
     private Trip undoPersonDelete(Trip trip, UndoToken token) {
@@ -355,7 +397,8 @@ public final class PackingRepository {
             if (personId == null && token.reassignedItems.contains(item.id)) {
                 personId = token.entityId;
             }
-            items.add(new Item(item.id, item.name, item.quantity, personId, item.bagId, item.packed, item.order));
+            items.add(new Item(item.id, item.name, item.quantity, personId, item.bagId,
+                    item.packed, item.important, item.order));
         }
         return copy(trip, people, trip.bags, items);
     }
@@ -370,7 +413,8 @@ public final class PackingRepository {
             if (bagId == null && token.reassignedItems.contains(item.id)) {
                 bagId = token.entityId;
             }
-            items.add(new Item(item.id, item.name, item.quantity, item.personId, bagId, item.packed, item.order));
+            items.add(new Item(item.id, item.name, item.quantity, item.personId, bagId,
+                    item.packed, item.important, item.order));
         }
         return copy(trip, trip.people, bags, items);
     }
@@ -380,7 +424,8 @@ public final class PackingRepository {
         Item before = (Item) token.before;
         Long personId = hasPerson(trip, before.personId) ? before.personId : null;
         Long bagId = hasBag(trip, before.bagId) ? before.bagId : null;
-        Item restored = new Item(before.id, before.name, before.quantity, personId, bagId, before.packed, before.order);
+        Item restored = new Item(before.id, before.name, before.quantity, personId, bagId,
+                before.packed, before.important, before.order);
         List<Item> items = new ArrayList<>(trip.items);
         items.add(Math.min(token.index, items.size()), restored);
         return copy(trip, trip.people, trip.bags, items);
@@ -425,7 +470,9 @@ public final class PackingRepository {
             if (!hasPerson(trip, personId)) personId = null;
             if (!hasBag(trip, bagId)) bagId = null;
             boolean packed = current.packed == after.packed ? before.packed : current.packed;
-            items.set(i, new Item(current.id, itemName, quantity, personId, bagId, packed, current.order));
+            boolean important = current.important == after.important ? before.important : current.important;
+            items.set(i, new Item(current.id, itemName, quantity, personId, bagId,
+                    packed, important, current.order));
             return copy(trip, trip.people, trip.bags, items);
         }
         return null;
@@ -456,7 +503,8 @@ public final class PackingRepository {
     }
 
     private static Trip copy(Trip trip, List<Person> people, List<Bag> bags, List<Item> items) {
-        return new Trip(trip.id, trip.title, trip.startDate, trip.endDate, people, bags, items);
+        return new Trip(trip.id, trip.title, trip.startDate, trip.endDate, people, bags, items,
+                trip.sourceTemplate, trip.everPacked);
     }
 
     private Trip requireTrip(long id) {

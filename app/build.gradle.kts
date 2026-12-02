@@ -15,8 +15,8 @@ android {
         applicationId = "com.jonkryl.packinglist"
         minSdk = 24
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").orElse("6").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("1.0.4").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("7").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("1.0.5").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://jonkryl.github.io/packing-list/privacy/\"")
     }

@@ -1,0 +1,5 @@
+<resources>
+    <item name="important_item_checkbox" type="id"/>
+    <string name="item_important">Important</string>
+    <string name="item_copy_details">People, bags, quantities and important marks will be copied.</string>
+</resources>

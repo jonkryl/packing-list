@@ -470,6 +470,61 @@ public class PackingRepositoryTest {
         catch (UnsupportedOperationException expected) { }
     }
 
+    @Test public void onlyRemainingViewSortsImportantMatchesAheadOfOrdinaryMatches() {
+        long alex = repository.addPerson(tripId, "Alex");
+        long sam = repository.addPerson(tripId, "Sam");
+        long ordinary = repository.addItem(tripId, "Bottle", 1, alex, null);
+        long importantForSam = repository.addItem(tripId, "Bottle", 2, sam, null, true);
+        long packedImportant = repository.addItem(tripId, "Bottle", 3, sam, null, true);
+        long importantForAlex = repository.addItem(tripId, "Bottle", 4, alex, null, true);
+        long nonMatch = repository.addItem(tripId, "Passport", 1, alex, null, true);
+        repository.setPacked(tripId, packedImportant, true);
+        Trip trip = repository.getTrip(tripId);
+
+        assertEquals(Arrays.asList(ordinary, importantForSam, packedImportant, importantForAlex, nonMatch),
+                ids(PackingLogic.visibleItems(trip, false, Grouping.NONE)));
+        assertEquals(Arrays.asList(importantForSam, importantForAlex, ordinary),
+                ids(PackingLogic.visibleItems(trip, true, Grouping.NONE, "bottle")));
+        assertEquals(Arrays.asList(importantForAlex, ordinary, importantForSam),
+                ids(PackingLogic.visibleItems(trip, true, Grouping.PERSON, "bottle")));
+        assertEquals(Arrays.asList(importantForSam),
+                ids(PackingLogic.visibleItems(trip, true, Grouping.NONE, "bottle sam")));
+    }
+
+    @Test public void undoAndCopyPreserveImportanceIndependentlyOfPackingAndOwnership() {
+        long person = repository.addPerson(tripId, "Alex");
+        long bag = repository.addBag(tripId, "Backpack");
+        long first = repository.addItem(tripId, "Bottle", 1, person, bag);
+        long second = repository.addItem(tripId, "Bottle", 2, person, bag, true);
+
+        PackingRepository.UndoToken mark = repository.updateItem(tripId, first, "Bottle", 1, person, bag, true);
+        repository.setPacked(tripId, first, true);
+        assertTrue(repository.undo(mark));
+        assertFalse(find(repository.getTrip(tripId), first).important);
+        assertTrue(find(repository.getTrip(tripId), first).packed);
+        assertTrue(find(repository.getTrip(tripId), second).important);
+
+        repository.updateItem(tripId, second, "Bottle", 3, person, bag);
+        assertTrue(find(repository.getTrip(tripId), second).important);
+        PackingRepository.UndoToken deleteOwner = repository.deleteBag(tripId, bag);
+        assertTrue(find(repository.getTrip(tripId), second).important);
+        assertTrue(repository.undo(deleteOwner));
+        assertEquals(Long.valueOf(bag), find(repository.getTrip(tripId), second).bagId);
+
+        PackingRepository.UndoToken unmarkPacked = repository.setPacked(tripId, second, true);
+        assertTrue(repository.undo(unmarkPacked));
+        assertFalse(find(repository.getTrip(tripId), second).packed);
+        assertTrue(find(repository.getTrip(tripId), second).important);
+        for (boolean resetPacked : new boolean[]{true, false}) {
+            long copyId = repository.copyTrip(tripId, "Copy", resetPacked);
+            Trip copy = repository.getTrip(copyId);
+            assertNotEquals(second, copy.items.get(1).id);
+            assertEquals(!resetPacked, copy.items.get(0).packed);
+            assertFalse(copy.items.get(0).important);
+            assertTrue(copy.items.get(1).important);
+        }
+    }
+
     private static Item find(Trip trip, long id) {
         for (Item item : trip.items) if (item.id == id) return item;
         throw new AssertionError("Missing item " + id);

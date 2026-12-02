@@ -18,7 +18,7 @@ public final class PackingState extends AndroidViewModel {
     public PackingState(Application application) {
         super(application);
         persistence = new SQLitePersistence(application);
-        repository = new PackingRepository(persistence);
+        repository = new PackingRepository(persistence, PackingUsage::record);
     }
 
     @Override protected void onCleared() {

@@ -1,0 +1,4 @@
+<resources>
+    <string name="item_important">Важное</string>
+    <string name="item_copy_details">Участники, сумки, количество и отметки «Важное» сохранятся.</string>
+</resources>

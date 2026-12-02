@@ -38,7 +38,8 @@
       "nativeCrashReporting": false,
       "anrMonitoring": false,
       "purchaseAutoTracking": false,
-      "customEvents": false,
+      "customEvents": ["trip_created", "item_added", "first_item_packed"],
+      "customEventParameters": ["template", "first_mark"],
       "userContentSent": false,
       "personalizationChoiceDisablesAnalytics": false
     }
@@ -167,7 +168,7 @@
         "sharingPurposes": [
           "Analytics"
         ],
-        "basis": "Conservative disclosure of installation/session and app-open statistics; no raw record content or custom actions."
+        "basis": "Installation and session statistics, trip creation, item additions and the first packed mark. Event parameters are limited to template type and a first-mark flag."
       },
       "Other app performance data": {
         "collected": true,

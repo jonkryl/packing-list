@@ -25,7 +25,11 @@ public final class PackingLogic {
         for (Item item : trip.items) {
             if ((!remainingOnly || !item.packed) && matches(trip, item, terms)) result.add(item);
         }
-        result.sort(Comparator.comparingLong(item -> item.order));
+        Comparator<Item> order = Comparator.comparingLong(item -> item.order);
+        if (remainingOnly) {
+            order = Comparator.comparingInt((Item item) -> item.important ? 0 : 1).thenComparing(order);
+        }
+        result.sort(order);
         if (grouping == Grouping.PERSON) {
             result.sort(Comparator.comparingInt(item -> personRank(trip, item.personId)));
         } else if (grouping == Grouping.BAG) {

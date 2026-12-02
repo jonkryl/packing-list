@@ -31,9 +31,16 @@ public final class PackingModels {
         public final List<Person> people;
         public final List<Bag> bags;
         public final List<Item> items;
+        public final Template sourceTemplate;
+        public final boolean everPacked;
 
         public Trip(long id, String title, String startDate, String endDate,
                     List<Person> people, List<Bag> bags, List<Item> items) {
+            this(id, title, startDate, endDate, people, bags, items, null, items.stream().anyMatch(item -> item.packed));
+        }
+
+        public Trip(long id, String title, String startDate, String endDate,
+                    List<Person> people, List<Bag> bags, List<Item> items, Template sourceTemplate, boolean everPacked) {
             this.id = id;
             this.title = title;
             this.startDate = startDate;
@@ -41,6 +48,8 @@ public final class PackingModels {
             this.people = immutable(people);
             this.bags = immutable(bags);
             this.items = immutable(items);
+            this.sourceTemplate = sourceTemplate;
+            this.everPacked = everPacked;
         }
 
         public int packedCount() {
@@ -84,16 +93,23 @@ public final class PackingModels {
         public final Long personId;
         public final Long bagId;
         public final boolean packed;
+        public final boolean important;
         public final long order;
 
         public Item(long id, String name, int quantity, Long personId, Long bagId,
                     boolean packed, long order) {
+            this(id, name, quantity, personId, bagId, packed, false, order);
+        }
+
+        public Item(long id, String name, int quantity, Long personId, Long bagId,
+                    boolean packed, boolean important, long order) {
             this.id = id;
             this.name = name;
             this.quantity = quantity;
             this.personId = personId;
             this.bagId = bagId;
             this.packed = packed;
+            this.important = important;
             this.order = order;
         }
     }
