@@ -337,6 +337,10 @@ public final class PackingRepository {
         return PackingLogic.exportText(requireTrip(tripId), english);
     }
 
+    public synchronized String exportUnpacked(long tripId, boolean english) {
+        return PackingLogic.exportText(requireTrip(tripId), english, true);
+    }
+
     /** Restores only this operation; later edits to other fields and entities are preserved. */
     public synchronized boolean undo(UndoToken token) {
         if (token == null || token.owner != this || token.used) return false;
