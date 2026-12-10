@@ -270,16 +270,32 @@ public final class MainActivity extends ComponentActivity {
                     dialog.dismiss();recreate();
                 }).setNegativeButton(t("Отмена","Cancel"),null).show();
     }
-    private void tripMenu(Trip trip,View anchor){PopupMenu p=new PopupMenu(this,anchor);p.getMenu().add(t("Изменить поездку","Edit trip")).setOnMenuItemClickListener(m->{tripEditor(trip);return true;});p.getMenu().add(t("Участники и сумки","People and bags")).setOnMenuItemClickListener(m->{manageOwners(trip);return true;});p.getMenu().add(t("Копировать поездку","Copy trip")).setOnMenuItemClickListener(m->{copyDialog(trip);return true;});p.getMenu().add(t("Вставить список вещей","Paste packing list")).setOnMenuItemClickListener(m->{pasteItems(trip);return true;});p.getMenu().add(t("Поделиться списком","Share list")).setOnMenuItemClickListener(m->{shareTrip(trip);return true;});p.getMenu().add(t("Удалить поездку","Delete trip")).setOnMenuItemClickListener(m->{new AlertDialog.Builder(this).setTitle(t("Удалить поездку?","Delete trip?")).setMessage(trip.title).setNegativeButton(t("Оставить","Keep"),null).setPositiveButton(t("Удалить","Delete"),(d,w)->safe(()->{offerUndo(repository.deleteTrip(trip.id));refresh(true);})).show();return true;});p.show();}
-    public void shareTrip(Trip trip) {
-        if (trip.items.stream().anyMatch(item -> item.packed)
-                && trip.items.stream().anyMatch(item -> !item.packed)) {
-            new AlertDialog.Builder(this).setTitle(t("Поделиться списком", "Share packing list"))
-                    .setItems(new String[]{t("Весь список", "Full list"), t("Только несобранное", "Unpacked items only")},
-                            (dialog, choice) -> sendTrip(trip, choice == 1))
-                    .show();
-            return;
+    private void tripMenu(Trip trip, View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(t("Изменить поездку", "Edit trip")).setOnMenuItemClickListener(item -> { tripEditor(trip); return true; });
+        menu.getMenu().add(t("Участники и сумки", "People and bags")).setOnMenuItemClickListener(item -> { manageOwners(trip); return true; });
+        menu.getMenu().add(t("Копировать поездку", "Copy trip")).setOnMenuItemClickListener(item -> { copyDialog(trip); return true; });
+        menu.getMenu().add(t("Вставить список вещей", "Paste packing list")).setOnMenuItemClickListener(item -> { pasteItems(trip); return true; });
+        menu.getMenu().add(t("Поделиться списком", "Share list")).setOnMenuItemClickListener(item -> { shareTrip(trip); return true; });
+        if (trip.items.stream().anyMatch(item -> item.packed) && trip.items.stream().anyMatch(item -> !item.packed)) {
+            menu.getMenu().add(t("Поделиться несобранным", "Share unpacked items")).setOnMenuItemClickListener(item -> {
+                sendTrip(trip, true);
+                return true;
+            });
         }
+        menu.getMenu().add(t("Удалить поездку", "Delete trip")).setOnMenuItemClickListener(item -> {
+            new AlertDialog.Builder(this).setTitle(t("Удалить поездку?", "Delete trip?"))
+                    .setMessage(trip.title).setNegativeButton(t("Оставить", "Keep"), null)
+                    .setPositiveButton(t("Удалить", "Delete"), (dialog, button) -> safe(() -> {
+                        offerUndo(repository.deleteTrip(trip.id));
+                        refresh(true);
+                    })).show();
+            return true;
+        });
+        menu.show();
+    }
+
+    public void shareTrip(Trip trip) {
         sendTrip(trip, false);
     }
 
