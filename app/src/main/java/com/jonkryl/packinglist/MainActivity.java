@@ -271,7 +271,26 @@ public final class MainActivity extends ComponentActivity {
                 }).setNegativeButton(t("Отмена","Cancel"),null).show();
     }
     private void tripMenu(Trip trip,View anchor){PopupMenu p=new PopupMenu(this,anchor);p.getMenu().add(t("Изменить поездку","Edit trip")).setOnMenuItemClickListener(m->{tripEditor(trip);return true;});p.getMenu().add(t("Участники и сумки","People and bags")).setOnMenuItemClickListener(m->{manageOwners(trip);return true;});p.getMenu().add(t("Копировать поездку","Copy trip")).setOnMenuItemClickListener(m->{copyDialog(trip);return true;});p.getMenu().add(t("Вставить список вещей","Paste packing list")).setOnMenuItemClickListener(m->{pasteItems(trip);return true;});p.getMenu().add(t("Поделиться списком","Share list")).setOnMenuItemClickListener(m->{shareTrip(trip);return true;});p.getMenu().add(t("Удалить поездку","Delete trip")).setOnMenuItemClickListener(m->{new AlertDialog.Builder(this).setTitle(t("Удалить поездку?","Delete trip?")).setMessage(trip.title).setNegativeButton(t("Оставить","Keep"),null).setPositiveButton(t("Удалить","Delete"),(d,w)->safe(()->{offerUndo(repository.deleteTrip(trip.id));refresh(true);})).show();return true;});p.show();}
-    public void shareTrip(Trip trip){Intent send=new Intent(Intent.ACTION_SEND);send.setType("text/plain");send.putExtra(Intent.EXTRA_SUBJECT,trip.title);send.putExtra(Intent.EXTRA_TEXT,repository.exportTrip(trip.id,english));startActivity(Intent.createChooser(send,t("Поделиться списком","Share packing list")));}
+    public void shareTrip(Trip trip) {
+        if (trip.items.stream().anyMatch(item -> item.packed)
+                && trip.items.stream().anyMatch(item -> !item.packed)) {
+            new AlertDialog.Builder(this).setTitle(t("Поделиться списком", "Share packing list"))
+                    .setItems(new String[]{t("Весь список", "Full list"), t("Только несобранное", "Unpacked items only")},
+                            (dialog, choice) -> sendTrip(trip, choice == 1))
+                    .show();
+            return;
+        }
+        sendTrip(trip, false);
+    }
+
+    private void sendTrip(Trip trip, boolean unpackedOnly) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, trip.title);
+        send.putExtra(Intent.EXTRA_TEXT, unpackedOnly
+                ? repository.exportUnpacked(trip.id, english) : repository.exportTrip(trip.id, english));
+        startActivity(Intent.createChooser(send, t("Поделиться списком", "Share packing list")));
+    }
     private EditText field(LinearLayout box,String label,String value,int id,int type){TextView l=text(label,14,true);box.addView(l);EditText e=new EditText(this);e.setId(id);e.setText(value);e.setTextSize(18);e.setInputType(type);e.setSingleLine(true);e.setMinHeight(dp(48));e.setTextColor(INK);box.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;}
     private LinearLayout form(){LinearLayout b=column();b.setPadding(dp(20),dp(8),dp(20),dp(12));return b;}
     private final class FormDialog extends AlertDialog {

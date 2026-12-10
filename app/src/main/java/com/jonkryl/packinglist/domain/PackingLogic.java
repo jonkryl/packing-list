@@ -77,6 +77,10 @@ public final class PackingLogic {
     }
 
     public static String exportText(Trip trip, boolean english) {
+        return exportText(trip, english, false);
+    }
+
+    public static String exportText(Trip trip, boolean english, boolean unpackedOnly) {
         StringBuilder text = new StringBuilder(trip.title).append('\n');
         if (!trip.startDate.isEmpty() || !trip.endDate.isEmpty()) {
             text.append(trip.startDate);
@@ -85,7 +89,7 @@ public final class PackingLogic {
         }
         text.append(english ? "Packed: " : "Собрано: ")
                 .append(trip.packedCount()).append('/').append(trip.itemCount()).append('\n');
-        for (Item item : visibleItems(trip, false, Grouping.NONE)) {
+        for (Item item : visibleItems(trip, unpackedOnly, Grouping.NONE)) {
             text.append(item.packed ? "[✓] " : "[ ] ").append(item.name)
                     .append(" × ").append(item.quantity);
             if (item.personId != null) text.append(" · ").append(trip.personName(item.personId));
