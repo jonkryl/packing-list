@@ -1,5 +1,6 @@
 package com.jonkryl.packinglist;
 
+import android.content.Context;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -70,6 +71,9 @@ public final class PackingJourneyTest {
             long packedId = initial.items.get(0).id;
             clickPackingMark(packedId);
             view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
+            scenario.onActivity(activity -> assertTrue("Save home banner eligibility before leaving the checklist",
+                    activity.getSharedPreferences("packing_progress", Context.MODE_PRIVATE)
+                            .getBoolean("home_banner_unlocked", false)));
             assertTrue(trip(scenario).items.get(0).packed);
             assertArrayEquals("Packing marks must retain row IDs and order", idsBefore, adapterIds(scenario));
             screenshot("01-en-trip");
@@ -80,6 +84,7 @@ public final class PackingJourneyTest {
             assertFalse("Packed row is filtered from the adapter", containsId(adapterIds(scenario), packedId));
             screenshot("02-en-remaining");
             scenario.recreate();
+            view(R.id.ad_container).check(matches(withEffectiveVisibility(Visibility.GONE)));
             view(R.id.undo_button).check(matches(isDisplayed())).perform(click());
             assertFalse("Undo restores an accidentally packed item after rotation", trip(scenario).items.get(0).packed);
             assertTrue("Undo brings the item back while the remaining filter stays enabled", containsId(adapterIds(scenario), packedId));

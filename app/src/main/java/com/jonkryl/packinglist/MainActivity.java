@@ -76,6 +76,7 @@ public final class MainActivity extends ComponentActivity {
         packingState=new ViewModelProvider(this,new PackingState.Factory(getApplication())).get(PackingState.class);
         repository=packingState.repository;
         packingProgress=getSharedPreferences("packing_progress", MODE_PRIVATE);
+        restoreHomeBannerEligibility();
         reviewPrompt=new PlayReviewPrompt(this);
         suppressBannerOnHomeVisit=state!=null && state.getBoolean("suppress_home_banner");
         if(state!=null){
@@ -139,10 +140,7 @@ public final class MainActivity extends ComponentActivity {
         Trip previousTrip = repository.getTrip(tripId);
         tripId = -1;
         resetTripFilters();
-        if (packingProgress.contains(FIRST_PACKING_DAY)
-                || repository.listTrips().stream().anyMatch(trip -> trip.packedCount() > 0)) {
-            packingProgress.edit().putBoolean(BANNER_UNLOCKED, true).apply();
-        }
+        restoreHomeBannerEligibility();
         suppressBannerOnHomeVisit = previousTrip != null && meaningfulProgress(previousTrip)
                 && packingProgress.getBoolean(PACKED_ON_LATER_DAY, false)
                 && reviewPrompt.maybeLaunch(() -> tripId < 0 && editor == null
@@ -155,17 +153,28 @@ public final class MainActivity extends ComponentActivity {
         return packed >= 3 || (packed > 0 && packed == trip.itemCount());
     }
 
+    private void restoreHomeBannerEligibility() {
+        if (packingProgress.getBoolean(BANNER_UNLOCKED, false)) return;
+        if (packingProgress.contains(FIRST_PACKING_DAY)
+                || repository.listTrips().stream().anyMatch(trip -> trip.packedCount() > 0)) {
+            packingProgress.edit().putBoolean(BANNER_UNLOCKED, true).apply();
+        }
+    }
+
     private void changePackedMark(Item item, boolean packed) {
-        offerUndo(repository.setPacked(tripId, item.id, packed));
+        PackingRepository.UndoToken change = repository.setPacked(tripId, item.id, packed);
         if (packed && !item.packed) {
+            SharedPreferences.Editor progress = packingProgress.edit().putBoolean(BANNER_UNLOCKED, true);
             long today = LocalDate.now().toEpochDay();
             if (!packingProgress.contains(FIRST_PACKING_DAY)) {
-                packingProgress.edit().putLong(FIRST_PACKING_DAY, today).apply();
+                progress.putLong(FIRST_PACKING_DAY, today);
             } else if (today > packingProgress.getLong(FIRST_PACKING_DAY, today)
                     && !packingProgress.getBoolean(PACKED_ON_LATER_DAY, false)) {
-                packingProgress.edit().putBoolean(PACKED_ON_LATER_DAY, true).apply();
+                progress.putBoolean(PACKED_ON_LATER_DAY, true);
             }
+            progress.apply();
         }
+        offerUndo(change);
         refresh(true);
     }
     private void openTrip(long id){tripId=id;resetTripFilters();refresh(false);}
